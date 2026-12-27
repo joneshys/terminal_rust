@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Botón **Copiar** en cada bloque y **Copiar mensaje** en el panel.
+- Carpetas: ruta por niveles con clic, iconos de carpeta y archivo, resaltado y recuento.
+- Tarjeta **Mi rama** en el panel de Git: subir cambios (crea `feature/…` si estás en la principal), abrir PR/MR y actualizar la principal, con confirmación y lista de archivos.
+- Botones **Cerrar** y **Cerrar y borrar rama** (GitLab: **Eliminar**), con confirmación.
+- Botón **Fusionar** en el panel de GitHub: solo en PR aprobados, con checks en verde y sin borrador; pide confirmación y fusiona únicamente el commit listado.
 - Sección «Carpetas» en el panel derecho: navegar con clic y escribir archivos en la entrada.
 - Panel derecho con el plan de Terraform (totales, riesgos, cambios por recurso, sin valores sensibles) y confirmación antes de `apply` sin `-target` o con riesgos.
 - Panel de PR/MR (`gh`/`glab`) con ver cambios, aprobar, pedir cambios y comentar, siempre con confirmación.
@@ -24,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR-001: stack Rust + Rune para terminal estilo Warp.
 
 ### Fixed
+- Pedir cambios o comentar sin texto previo: el siguiente Enter entrega el comentario en vez de ejecutarlo. La confirmación ya no se pierde al desplazar la lista.
+- En los PR propios ya no se ofrecen *Aprobar* ni *Pedir cambios* (GitHub los rechaza); se avisa en la tarjeta.
 - Las coincidencias de `Tab` se pueden elegir: lista sobre la entrada (Tab/↑↓, Enter, clic, Esc). `Esc` ya no quita el foco.
 - `Tab` movía el foco; ahora autocompleta comandos, archivos y carpetas.
 - `Tab` movía el foco; ahora autocompleta comandos, archivos y carpetas.

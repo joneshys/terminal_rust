@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::complete::Menu;
+use crate::flow::{self, Step};
 use crate::review::{self, Action, Provider};
 use crate::{State, plan};
 
@@ -21,6 +22,10 @@ pub enum Confirm {
     Apply {
         command: String,
         reasons: Vec<String>,
+    },
+    Step {
+        step: Step,
+        message: String,
     },
     Review {
         action: Action,
@@ -49,6 +54,8 @@ pub(crate) enum Task {
         file: String,
     },
     Apply,
+    /// Paso de rama visible; al terminar se vuelve a consultar.
+    Flow,
     /// Listado de la carpeta actual.
     Files {
         file: String,
@@ -166,14 +173,21 @@ impl State {
                 }
             }
             Task::List { file } => {
+                self.repo = flow::read(
+                    &take(&format!("{file}.branch")),
+                    &take(&format!("{file}.status")),
+                    &take(&format!("{file}.info")),
+                );
                 let url = take(&format!("{file}.url"));
+                let me = take(&format!("{file}.me"));
                 self.provider = if url.to_lowercase().contains("gitlab") {
                     Provider::GitLab
                 } else {
                     Provider::GitHub
                 };
                 match review::parse(self.provider, &take(&file)) {
-                    Ok(reviews) => {
+                    Ok(mut reviews) => {
+                        review::mark_own(&mut reviews, &me);
                         if reviews.is_empty() {
                             "no hay PR/MR abiertos".clone_into(&mut self.panel_note);
                         } else {
@@ -189,11 +203,16 @@ impl State {
             }
             Task::Act { file } => {
                 let output = take(&file);
-                self.panel_note = if code == 0 {
+                let note = if code == 0 {
                     format!("enviado. {}", output.trim())
                 } else {
                     format!("NO se envió (código {code}): {}", output.trim())
                 };
+                // Aprobar o fusionar cambia la lista.
+                if code == 0 {
+                    self.refresh_reviews();
+                }
+                self.panel_note = note;
             }
             Task::Complete { file, line } => {
                 let matches: Vec<String> = take(&file).lines().map(str::to_owned).collect();
@@ -217,6 +236,12 @@ impl State {
                     "no se pudo abrir la carpeta".clone_into(&mut self.panel_note);
                 }
             }
+            Task::Flow => {
+                self.refresh_reviews();
+                if code != 0 {
+                    "el paso falló: revisa el bloque".clone_into(&mut self.panel_note);
+                }
+            }
             Task::Apply => {
                 // El plan mostrado ya no describe el estado.
                 self.plan = None;
@@ -238,7 +263,7 @@ impl State {
         self.run_hidden(&order, Task::Complete { file, line });
     }
 
-    fn set_input(&mut self, text: &str) {
+    pub(crate) fn set_input(&mut self, text: &str) {
         self.input.clear();
         self.input.insert(text);
     }
@@ -357,11 +382,12 @@ impl State {
             return;
         }
         let file = temp_file("reviews");
+        let repo = flow::query(&file);
         let line = format!(
-            "git remote get-url origin > \"{file}.url\" 2>/dev/null; \
+            "{repo}git remote get-url origin > \"{file}.url\" 2>/dev/null; \
              if grep -qi gitlab \"{file}.url\"; then glab mr list -F json > \"{file}\" 2>&1; \
-             else GH_PROMPT_DISABLED=1 gh pr list --json \
-             number,title,author,headRefName,reviewDecision,isDraft,statusCheckRollup \
+             else gh api user --jq .login > \"{file}.me\" 2>/dev/null; GH_PROMPT_DISABLED=1 gh pr list --json \
+             number,title,author,headRefName,reviewDecision,isDraft,statusCheckRollup,latestReviews,headRefOid \
              > \"{file}\" 2>&1; fi"
         );
         "consultando…".clone_into(&mut self.panel_note);
@@ -370,11 +396,31 @@ impl State {
 
     /// Primer paso de una acción sobre un PR/MR: solo pide confirmación.
     pub fn ask(&mut self, action: Action, number: u64) {
-        let body = self.input.text.clone();
-        if action != Action::Approve && body.trim().is_empty() {
-            "escribe el comentario abajo y vuelve a pulsar".clone_into(&mut self.panel_note);
-            return;
-        }
+        self.awaiting = None;
+        let body = match action {
+            Action::Merge => {
+                let Some(r) = self
+                    .reviews
+                    .iter()
+                    .find(|r| r.number == number && r.mergeable)
+                else {
+                    "solo se fusiona un PR aprobado y con checks en verde"
+                        .clone_into(&mut self.panel_note);
+                    return;
+                };
+                r.head.clone()
+            }
+            Action::RequestChanges | Action::Comment => {
+                if self.input.text.trim().is_empty() {
+                    self.awaiting = Some((action, number));
+                    "escribe el comentario abajo y pulsa Enter (Esc cancela)"
+                        .clone_into(&mut self.panel_note);
+                    return;
+                }
+                self.input.text.clone()
+            }
+            Action::Approve | Action::Close | Action::Delete => String::new(),
+        };
         self.panel_note.clear();
         self.confirm = Some(Confirm::Review {
             action,
@@ -391,6 +437,20 @@ impl State {
         }
         match self.confirm.take() {
             Some(Confirm::Apply { command, .. }) => self.start(&command),
+            Some(Confirm::Step { step, message }) => {
+                let Some(line) = self
+                    .repo
+                    .as_ref()
+                    .and_then(|r| flow::command(step, r, self.provider.is_gitlab(), &message))
+                else {
+                    return;
+                };
+                if step == Step::Publish {
+                    self.input.clear();
+                }
+                self.start(&line);
+                self.task = Some(Task::Flow);
+            }
             Some(Confirm::Review {
                 action,
                 number,
@@ -399,7 +459,7 @@ impl State {
                 let Some(line) = review::command(self.provider, action, number, &body) else {
                     return;
                 };
-                if action != Action::Approve {
+                if matches!(action, Action::RequestChanges | Action::Comment) {
                     self.input.clear();
                 }
                 let file = temp_file("out");
@@ -412,7 +472,28 @@ impl State {
     }
 
     pub fn cancel(&mut self) {
+        self.awaiting_message = false;
+        self.awaiting = None;
         self.confirm = None;
+    }
+
+    /// Primer paso de una acción de rama: pide el mensaje si falta y confirma.
+    pub fn ask_step(&mut self, step: Step) {
+        self.awaiting = None;
+        self.awaiting_message = false;
+        let message = if step == Step::Publish {
+            if self.input.text.trim().is_empty() {
+                self.awaiting_message = true;
+                "escribe el mensaje del commit abajo y pulsa Enter (Esc cancela)"
+                    .clone_into(&mut self.panel_note);
+                return;
+            }
+            self.input.text.clone()
+        } else {
+            String::new()
+        };
+        self.panel_note.clear();
+        self.confirm = Some(Confirm::Step { step, message });
     }
 
     /// Muestra los cambios de un PR/MR como un bloque.

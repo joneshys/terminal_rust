@@ -13,6 +13,10 @@ pub enum Action {
     Approve,
     RequestChanges,
     Comment,
+    Merge,
+    Close,
+    /// GitHub no borra PR: cierra y borra la rama. GitLab sí borra el MR.
+    Delete,
 }
 
 impl Action {
@@ -21,6 +25,9 @@ impl Action {
             Self::Approve => "Aprobar",
             Self::RequestChanges => "Pedir cambios",
             Self::Comment => "Comentar",
+            Self::Merge => "Fusionar",
+            Self::Close => "Cerrar",
+            Self::Delete => "Eliminar",
         }
     }
 }
@@ -32,6 +39,12 @@ pub struct Review {
     pub author: String,
     pub branch: String,
     pub draft: bool,
+    /// Lo abrió la cuenta con sesión: GitHub no deja aprobarlo.
+    pub own: bool,
+    /// Commit que se listó; la fusión solo vale para ese.
+    pub head: String,
+    /// Aprobado, con checks en verde y sin cambios pedidos ni borrador.
+    pub mergeable: bool,
     /// Estado de aprobación y de checks, si el proveedor lo da.
     pub status: String,
 }
@@ -65,46 +78,89 @@ pub fn parse(provider: Provider, json: &str) -> Result<Vec<Review>, String> {
                 draft: item[if github { "isDraft" } else { "draft" }]
                     .as_bool()
                     .unwrap_or(false),
+                own: false,
+                head: text(&item["headRefOid"]),
+                mergeable: github && mergeable(item),
                 status: if github { status(item) } else { String::new() },
             })
         })
         .collect())
 }
 
-fn status(item: &Value) -> String {
-    let decision = match item["reviewDecision"].as_str() {
-        Some("APPROVED") => "aprobado",
-        Some("CHANGES_REQUESTED") => "con cambios pedidos",
-        Some("REVIEW_REQUIRED") => "requiere revisión",
-        _ => "sin revisión",
+/// Marca los PR de `login` (vacío si no se pudo averiguar).
+pub fn mark_own(reviews: &mut [Review], login: &str) {
+    let login = login.trim();
+    for r in reviews {
+        r.own = !login.is_empty() && r.author.eq_ignore_ascii_case(login);
+    }
+}
+
+/// `main` puede no exigir revisiones: entonces `reviewDecision` llega vacío y hay que
+/// mirar las revisiones una a una.
+fn decision(item: &Value) -> &str {
+    if let Some(decision) = item["reviewDecision"].as_str().filter(|d| !d.is_empty()) {
+        return decision;
+    }
+    let has = |state: &str| {
+        item["latestReviews"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| r["state"] == state)
     };
-    let checks: Vec<&str> = item["statusCheckRollup"]
+    if has("CHANGES_REQUESTED") {
+        "CHANGES_REQUESTED"
+    } else if has("APPROVED") {
+        "APPROVED"
+    } else {
+        ""
+    }
+}
+
+fn checks(item: &Value) -> &'static str {
+    let all: Vec<&str> = item["statusCheckRollup"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|c| {
             c["conclusion"]
                 .as_str()
+                .filter(|v| !v.is_empty())
                 .or(c["state"].as_str())
                 .unwrap_or("")
         })
         .collect();
-    let checks = if checks.is_empty() {
+    if all.is_empty() {
         "sin checks"
-    } else if checks
+    } else if all
         .iter()
         .any(|c| matches!(*c, "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED"))
     {
         "checks FALLAN"
-    } else if checks
+    } else if all
         .iter()
         .all(|c| matches!(*c, "SUCCESS" | "SKIPPED" | "NEUTRAL"))
     {
         "checks en verde"
     } else {
         "checks pendientes"
+    }
+}
+
+fn mergeable(item: &Value) -> bool {
+    decision(item) == "APPROVED"
+        && checks(item) == "checks en verde"
+        && item["isDraft"] != Value::Bool(true)
+}
+
+fn status(item: &Value) -> String {
+    let decision = match decision(item) {
+        "APPROVED" => "aprobado",
+        "CHANGES_REQUESTED" => "con cambios pedidos",
+        "REVIEW_REQUIRED" => "requiere revisión",
+        _ => "sin revisión",
     };
-    format!("{decision} · {checks}")
+    format!("{decision} · {}", checks(item))
 }
 
 pub(crate) fn quote(text: &str) -> String {
@@ -114,7 +170,8 @@ pub(crate) fn quote(text: &str) -> String {
 /// Orden de shell para la acción; `None` si no se puede (falta comentario o no existe).
 pub fn command(provider: Provider, action: Action, number: u64, body: &str) -> Option<String> {
     let body = body.trim();
-    if action != Action::Approve && body.is_empty() {
+    let needs_body = !matches!(action, Action::Approve | Action::Close | Action::Delete);
+    if needs_body && body.is_empty() {
         return None;
     }
     match (provider, action) {
@@ -131,7 +188,16 @@ pub fn command(provider: Provider, action: Action, number: u64, body: &str) -> O
         (Provider::GitLab, Action::Comment) => {
             Some(format!("glab mr note {number} -m {}", quote(body)))
         }
-        (Provider::GitLab, Action::RequestChanges) => None,
+        (Provider::GitHub, Action::Merge) => Some(format!(
+            "gh pr merge {number} --merge --match-head-commit {}",
+            quote(body)
+        )),
+        (Provider::GitHub, Action::Close) => Some(format!("gh pr close {number}")),
+        (Provider::GitHub, Action::Delete) => Some(format!("gh pr close {number} --delete-branch")),
+        (Provider::GitLab, Action::Close) => Some(format!("glab mr close {number}")),
+        (Provider::GitLab, Action::Delete) => Some(format!("glab mr delete {number}")),
+        // GitLab no da aquí el estado del pipeline: no se ofrece.
+        (Provider::GitLab, Action::RequestChanges | Action::Merge) => None,
     }
 }
 
