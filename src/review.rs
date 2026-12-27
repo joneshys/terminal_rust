@@ -107,7 +107,7 @@ fn status(item: &Value) -> String {
     format!("{decision} · {checks}")
 }
 
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

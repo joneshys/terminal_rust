@@ -91,6 +91,10 @@ fn top_bar(s: &State, p: Palette) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(
+                    panel::button("panel-files".to_owned(), "Carpetas", p.text, p)
+                        .on_press(|s: &mut State| s.toggle_panel(Panel::Files)),
+                )
+                .child(
                     panel::button("panel-terraform".to_owned(), "Terraform", p.text, p)
                         .on_press(|s: &mut State| s.toggle_panel(Panel::Terraform)),
                 )

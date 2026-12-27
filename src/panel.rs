@@ -177,9 +177,54 @@ fn confirmation(confirm: &Confirm, p: Palette) -> El {
     )
 }
 
+/// Entradas dibujadas como máximo.
+const MAX_ENTRIES: usize = 500;
+
+fn entry(key: String, name: &str, color: rune::Color) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(name.to_owned())
+        .focusable(true)
+        .w_full()
+        .h(24.0)
+        .padding(8.0)
+        .radius(5.0)
+        .items_center()
+        .child(text(name).font(MONO).color(color))
+}
+
+fn files(s: &State, p: Palette) -> El {
+    let mut list = col()
+        .w_full()
+        .gap(1.0)
+        .child(line(&s.cwd, NAME, p.muted))
+        .child(
+            entry("dir-up".to_owned(), "↑ subir (..)", p.accent)
+                .on_press(|s: &mut State| s.list_files(Some(".."))),
+        );
+    for (i, name) in s.files.iter().take(MAX_ENTRIES).enumerate() {
+        let color = if name.ends_with('/') {
+            p.accent
+        } else {
+            p.text
+        };
+        list = list.child(
+            entry(format!("entry-{i}"), name, color).on_press(move |s: &mut State| s.open_entry(i)),
+        );
+    }
+    if s.files.len() > MAX_ENTRIES {
+        let rest = s.files.len() - MAX_ENTRIES;
+        list = list.child(line(&format!("… y {rest} más"), MONO, p.faint));
+    }
+    list
+}
+
 pub(crate) fn side(s: &State, p: Palette) -> El {
     let terraform_on = s.panel == Panel::Terraform;
-    let title = if terraform_on {
+    let title = if s.panel == Panel::Files {
+        "Carpetas"
+    } else if terraform_on {
         "Plan de Terraform"
     } else if s.provider == Provider::GitLab {
         "Merge requests (GitLab)"
@@ -193,7 +238,9 @@ pub(crate) fn side(s: &State, p: Palette) -> El {
     if !s.panel_note.is_empty() {
         body = body.child(line(&s.panel_note, MONO, p.warn));
     }
-    body = if terraform_on {
+    body = if s.panel == Panel::Files {
+        body.child(files(s, p))
+    } else if terraform_on {
         body.child(terraform(s.plan.as_ref(), p))
     } else {
         let mut list = col().w_full().gap(10.0).child(

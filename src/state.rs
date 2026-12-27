@@ -44,6 +44,8 @@ pub struct State {
     pub full: Option<FullScreen>,
     /// Coincidencias de `Tab` pendientes de elegir.
     pub menu: Option<Menu>,
+    /// Entradas de la carpeta actual; las carpetas acaban en `/`.
+    pub files: Vec<String>,
     pub panel: Panel,
     pub panel_note: String,
     pub plan: Option<Plan>,
@@ -86,6 +88,7 @@ impl Default for State {
             shell: None,
             full: None,
             menu: None,
+            files: Vec::new(),
             panel: Panel::Closed,
             panel_note: String::new(),
             plan: None,
@@ -273,8 +276,13 @@ impl State {
                     self.close_block(output, code);
                 }
                 self.running = None;
+                let user_command = !task.as_ref().is_some_and(Task::hidden);
                 if let Some(task) = task {
                     self.finish(task, code);
+                }
+                // El comando pudo cambiar de carpeta o crear archivos.
+                if user_command && self.panel == Panel::Files {
+                    self.list_files(None);
                 }
             }
             Event::Exit => {

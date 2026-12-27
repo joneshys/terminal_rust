@@ -12,6 +12,7 @@ pub enum Panel {
     Closed,
     Terraform,
     Git,
+    Files,
 }
 
 /// Algo que no se ejecuta hasta que el usuario lo confirme.
@@ -48,6 +49,10 @@ pub(crate) enum Task {
         file: String,
     },
     Apply,
+    /// Listado de la carpeta actual.
+    Files {
+        file: String,
+    },
     /// Tab: coincidencias para `line`.
     Complete {
         file: String,
@@ -60,7 +65,11 @@ impl Task {
     pub(crate) fn hidden(&self) -> bool {
         matches!(
             self,
-            Self::Show { .. } | Self::List { .. } | Self::Act { .. } | Self::Complete { .. }
+            Self::Show { .. }
+                | Self::List { .. }
+                | Self::Act { .. }
+                | Self::Complete { .. }
+                | Self::Files { .. }
         )
     }
 }
@@ -199,6 +208,15 @@ impl State {
                     }
                 }
             }
+            Task::Files { file } => {
+                let mut entries: Vec<String> = take(&file).lines().map(str::to_owned).collect();
+                // Carpetas primero.
+                entries.sort_by_key(|e| (!e.ends_with('/'), e.to_lowercase()));
+                self.files = entries;
+                if code != 0 {
+                    "no se pudo abrir la carpeta".clone_into(&mut self.panel_note);
+                }
+            }
             Task::Apply => {
                 // El plan mostrado ya no describe el estado.
                 self.plan = None;
@@ -299,8 +317,37 @@ impl State {
         }
         self.panel = panel;
         self.panel_note.clear();
-        if panel == Panel::Git {
-            self.refresh_reviews();
+        match panel {
+            Panel::Git => self.refresh_reviews(),
+            Panel::Files => self.list_files(None),
+            Panel::Terraform | Panel::Closed => {}
+        }
+    }
+
+    /// Lista la carpeta actual; con `dir`, entra antes en ella.
+    pub fn list_files(&mut self, dir: Option<&str>) {
+        if self.is_running() {
+            return;
+        }
+        let file = temp_file("ls");
+        let cd = dir.map_or_else(String::new, |d| format!("cd -- {} && ", review::quote(d)));
+        let line = format!("{cd}ls -1Ap > \"{file}\"");
+        self.panel_note.clear();
+        self.run_hidden(&line, Task::Files { file });
+    }
+
+    /// Clic en una entrada: entra en la carpeta o escribe el archivo en la entrada.
+    pub fn open_entry(&mut self, index: usize) {
+        let Some(entry) = self.files.get(index).cloned() else {
+            return;
+        };
+        if entry.ends_with('/') {
+            self.list_files(Some(&entry));
+        } else {
+            let before = self.input.text.trim_end();
+            let space = if before.is_empty() { "" } else { " " };
+            let line = format!("{before}{space}{} ", review::quote(&entry));
+            self.set_input(&line);
         }
     }
 

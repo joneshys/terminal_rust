@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Sección «Carpetas» en el panel derecho: navegar con clic y escribir archivos en la entrada.
 - Panel derecho con el plan de Terraform (totales, riesgos, cambios por recurso, sin valores sensibles) y confirmación antes de `apply` sin `-target` o con riesgos.
 - Panel de PR/MR (`gh`/`glab`) con ver cambios, aprobar, pedir cambios y comentar, siempre con confirmación.
 - Programas de pantalla completa (vim): rejilla 32×128 con cursor y reenvío de teclas; `TERM=xterm-256color`.
