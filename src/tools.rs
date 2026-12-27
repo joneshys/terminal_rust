@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::complete::Menu;
+use crate::diff;
 use crate::flow::{self, Step};
 use crate::review::{self, Action, Provider};
 use crate::{State, plan};
@@ -54,6 +55,11 @@ pub(crate) enum Task {
         file: String,
     },
     Apply,
+    /// Diff que se abre en su propia vista.
+    Diff {
+        file: String,
+        title: String,
+    },
     /// Paso de rama visible; al terminar se vuelve a consultar.
     Flow,
     /// Listado de la carpeta actual.
@@ -77,6 +83,7 @@ impl Task {
                 | Self::Act { .. }
                 | Self::Complete { .. }
                 | Self::Files { .. }
+                | Self::Diff { .. }
         )
     }
 }
@@ -234,6 +241,18 @@ impl State {
                 self.files = entries;
                 if code != 0 {
                     "no se pudo abrir la carpeta".clone_into(&mut self.panel_note);
+                }
+            }
+            Task::Diff { file, title } => {
+                let raw = take(&file);
+                let view = diff::parse(title, raw);
+                if code != 0 {
+                    self.panel_note = format!("no se pudo leer: {}", view.raw.trim());
+                } else if view.files.is_empty() {
+                    "no hay cambios".clone_into(&mut self.panel_note);
+                } else {
+                    self.panel_note.clear();
+                    self.diff = Some(view);
                 }
             }
             Task::Flow => {
@@ -498,9 +517,24 @@ impl State {
 
     /// Muestra los cambios de un PR/MR como un bloque.
     pub fn show_diff(&mut self, number: u64) {
-        if !self.is_running() {
-            let line = review::diff_command(self.provider, number);
-            self.start(&line);
+        let line = review::diff_command(self.provider, number);
+        self.open_diff(&line, format!("Cambios del #{number}"));
+    }
+
+    /// Lo que todavía no tiene commit.
+    pub fn show_local_diff(&mut self) {
+        self.open_diff(diff::local_command(), "Cambios sin commit".to_owned());
+    }
+
+    /// Se escribe en un archivo: la rejilla del PTY partiría las líneas largas.
+    fn open_diff(&mut self, command: &str, title: String) {
+        if self.is_running() {
+            "espera a que termine el comando en curso".clone_into(&mut self.panel_note);
+            return;
         }
+        let file = temp_file("diff");
+        let line = format!("{command} > \"{file}\" 2>&1");
+        "leyendo los cambios…".clone_into(&mut self.panel_note);
+        self.run_hidden(&line, Task::Diff { file, title });
     }
 }

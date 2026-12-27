@@ -198,6 +198,14 @@ fn my_branch(s: &State, repo: &Repo, p: Palette) -> El {
         body = body.child(line("Todo al día.", MONO, p.ok));
     }
     let mut buttons = col().gap(6.0);
+    if !repo.changes.is_empty() {
+        buttons = buttons.child(
+            row().child(
+                button("local-diff".to_owned(), "Ver cambios", p.text, p)
+                    .on_press(|s: &mut State| s.show_local_diff()),
+            ),
+        );
+    }
     for step in steps {
         buttons = buttons.child(
             row().child(

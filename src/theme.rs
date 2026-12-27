@@ -21,6 +21,7 @@ pub struct Palette {
     pub ok_soft: Color,
     pub warn: Color,
     pub danger: Color,
+    pub danger_soft: Color,
 }
 
 pub fn dark() -> Palette {
@@ -41,6 +42,7 @@ pub fn dark() -> Palette {
         ok_soft: oklcha(0.76, 0.075, 155.0, 0.12),
         warn: oklcha(0.80, 0.110, 80.0, 1.0),
         danger: oklcha(0.72, 0.150, 25.0, 1.0),
+        danger_soft: oklcha(0.30, 0.070, 25.0, 1.0),
     }
 }
 
