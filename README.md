@@ -13,6 +13,12 @@ Terminal estilo Warp para Windows, en Rust + [Rune](https://github.com/anomalyco
 - Panel «Carpetas» para navegar con clic.
 - Panel de PR/MR con `gh` o `glab`, siempre con confirmación.
 
+## Panel de Git
+
+1. Inicia sesión una vez con `gh auth login` (GitHub) o `glab auth login` (GitLab).
+2. Entra en un repositorio con remoto `origin` y pulsa **Git**.
+3. Para *Pedir cambios* o *Comentar*, escribe antes el texto en la barra de comandos.
+
 ## Lo que queremos agregar
 
 Nada de esta lista está implementado todavía. El orden puede cambiar.
