@@ -6,8 +6,9 @@ use rune::TextEdit;
 
 use crate::alt::{self, FullScreen};
 use crate::complete::Menu;
+use crate::flow::{Repo, Step};
 use crate::plan::{self, Plan};
-use crate::review::{Provider, Review};
+use crate::review::{Action, Provider, Review};
 use crate::shell::{Event, Shell};
 use crate::tools::{Confirm, Panel, Task};
 
@@ -52,6 +53,12 @@ pub struct State {
     pub provider: Provider,
     pub reviews: Vec<Review>,
     pub confirm: Option<Confirm>,
+    /// Acción que espera su comentario: el siguiente Enter lo entrega.
+    pub awaiting: Option<(Action, u64)>,
+    /// El siguiente Enter es el mensaje del commit.
+    pub awaiting_message: bool,
+    /// Repositorio de la carpeta actual, si la hay.
+    pub repo: Option<Repo>,
     pub(crate) task: Option<Task>,
     pub(crate) running: Option<Instant>,
     history: Vec<String>,
@@ -95,6 +102,9 @@ impl Default for State {
             provider: Provider::GitHub,
             reviews: Vec::new(),
             confirm: None,
+            awaiting: None,
+            awaiting_message: false,
+            repo: None,
             task: None,
             running: None,
             history: Vec::new(),
@@ -143,6 +153,17 @@ impl State {
         }
         let command = line.trim();
         if command.is_empty() {
+            return;
+        }
+        if self.awaiting_message {
+            self.set_input(&line);
+            self.ask_step(Step::Publish);
+            return;
+        }
+        if let Some((action, number)) = self.awaiting {
+            // El texto vuelve al campo: cancelar la confirmación no lo pierde.
+            self.set_input(&line);
+            self.ask(action, number);
             return;
         }
         self.history.push(command.to_owned());
@@ -354,6 +375,18 @@ impl State {
             ok: false,
         });
         self.selected = self.blocks.len() - 1;
+    }
+
+    /// Comando y salida de un bloque, para el portapapeles.
+    pub fn block_text(&self, index: usize) -> String {
+        self.blocks.get(index).map_or_else(String::new, |b| {
+            let mut text = format!("$ {}", b.command);
+            for line in &b.output {
+                text.push('\n');
+                text.push_str(line);
+            }
+            text
+        })
     }
 
     pub fn select(&mut self, index: usize) {

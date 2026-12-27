@@ -91,3 +91,76 @@ fn approving_needs_a_second_step() {
     assert!(s.confirm.is_some());
     assert!(!s.is_running(), "nada se envía sin confirmar");
 }
+
+#[test]
+fn own_pull_requests_only_offer_comments() {
+    let json = r#"[{"number":1,"title":"mío","author":{"login":"Ana"}},
+                   {"number":2,"title":"del bot","author":{"login":"app/github-actions"}}]"#;
+    let mut s = State::live();
+    s.reviews = review::parse(Provider::GitHub, json).expect("gh");
+    review::mark_own(&mut s.reviews, "ana\n");
+    s.panel = terminal::tools::Panel::Git;
+    let env = rune::Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = rune::Runtime::new(s, terminal::view, (1120.0, 700.0), env);
+    rt.frame(0.0);
+    assert!(rt.find("approve-1").is_none() && rt.find("changes-1").is_none());
+    assert!(rt.find("comment-1").is_some() && rt.find("diff-1").is_some());
+    assert!(rt.find("approve-2").is_some() && rt.find("changes-2").is_some());
+}
+
+#[test]
+fn merge_is_offered_only_when_approved_and_green() {
+    let ok = r#""statusCheckRollup":[{"conclusion":"SUCCESS"}]"#;
+    let approved = r#""latestReviews":[{"state":"APPROVED"}]"#;
+    let json = format!(
+        r#"[
+        {{"number":1,"headRefOid":"abc123",{ok},{approved}}},
+        {{"number":2,"headRefOid":"b",{ok},"reviewDecision":"APPROVED"}},
+        {{"number":3,"headRefOid":"c",{ok},"latestReviews":[]}},
+        {{"number":4,"headRefOid":"d",{approved},"statusCheckRollup":[{{"conclusion":"FAILURE"}}]}},
+        {{"number":5,"headRefOid":"e",{ok},"latestReviews":[{{"state":"APPROVED"}},{{"state":"CHANGES_REQUESTED"}}]}},
+        {{"number":6,"headRefOid":"f",{ok},{approved},"isDraft":true}},
+        {{"number":7,"headRefOid":"g",{ok},{approved},"reviewDecision":"REVIEW_REQUIRED"}}
+    ]"#
+    );
+    let prs = review::parse(Provider::GitHub, &json).expect("gh");
+    let mergeable: Vec<u64> = prs
+        .iter()
+        .filter(|r| r.mergeable)
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(mergeable, [1, 2]);
+
+    assert_eq!(
+        review::command(Provider::GitHub, Action::Merge, 1, "abc123"),
+        Some("gh pr merge 1 --merge --match-head-commit 'abc123'".to_owned())
+    );
+    assert_eq!(
+        review::command(Provider::GitHub, Action::Merge, 1, ""),
+        None
+    );
+    assert_eq!(
+        review::command(Provider::GitLab, Action::Merge, 1, "abc"),
+        None
+    );
+
+    let mut s = State::live();
+    s.reviews = prs;
+    // Pedir la fusión de un PR no aprobado no abre confirmación.
+    s.ask(Action::Merge, 3);
+    assert!(s.confirm.is_none());
+    s.ask(Action::Merge, 1);
+    assert!(s.confirm.is_some() && !s.is_running());
+    s.cancel();
+    s.panel = terminal::tools::Panel::Git;
+    let env = rune::Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = rune::Runtime::new(s, terminal::view, (1120.0, 2000.0), env);
+    rt.frame(0.0);
+    assert!(rt.find("merge-1").is_some() && rt.find("merge-3").is_none());
+}

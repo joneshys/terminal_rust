@@ -4,6 +4,7 @@ use rune::tok::{self, type_};
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::State;
+use crate::flow::{self, Repo, Step};
 use crate::plan::{Kind, Plan, Resource};
 use crate::review::{Action, Provider, Review};
 use crate::theme::Palette;
@@ -108,17 +109,17 @@ fn terraform(plan: Option<&Plan>, p: Palette) -> El {
 fn review_card(r: &Review, provider: Provider, p: Palette) -> El {
     let n = r.number;
     let draft = if r.draft { " · borrador" } else { "" };
-    let mut actions = row()
-        .gap(6.0)
-        .child(
-            button(format!("diff-{n}"), "Cambios", p.text, p)
-                .on_press(move |s: &mut State| s.show_diff(n)),
-        )
-        .child(
+    let mut actions = row().gap(6.0).child(
+        button(format!("diff-{n}"), "Cambios", p.text, p)
+            .on_press(move |s: &mut State| s.show_diff(n)),
+    );
+    if !r.own {
+        actions = actions.child(
             button(format!("approve-{n}"), "Aprobar", p.ok, p)
                 .on_press(move |s: &mut State| s.ask(Action::Approve, n)),
         );
-    if provider == Provider::GitHub {
+    }
+    if provider == Provider::GitHub && !r.own {
         actions = actions.child(
             button(format!("changes-{n}"), "Pedir cambios", p.warn, p)
                 .on_press(move |s: &mut State| s.ask(Action::RequestChanges, n)),
@@ -128,15 +129,84 @@ fn review_card(r: &Review, provider: Provider, p: Palette) -> El {
         button(format!("comment-{n}"), "Comentar", p.muted, p)
             .on_press(move |s: &mut State| s.ask(Action::Comment, n)),
     );
-    card(p)
+    // Fila aparte: fusionar no debe quedar junto a las demás acciones.
+    let merge = r.mergeable.then(|| {
+        row().child(
+            button(format!("merge-{n}"), "Fusionar", p.accent, p)
+                .on_press(move |s: &mut State| s.ask(Action::Merge, n)),
+        )
+    });
+    let delete = if provider == Provider::GitHub {
+        "Cerrar y borrar rama"
+    } else {
+        "Eliminar"
+    };
+    let closing = row()
+        .gap(6.0)
+        .child(
+            button(format!("close-{n}"), "Cerrar", p.muted, p)
+                .on_press(move |s: &mut State| s.ask(Action::Close, n)),
+        )
+        .child(
+            button(format!("delete-{n}"), delete, p.danger, p)
+                .on_press(move |s: &mut State| s.ask(Action::Delete, n)),
+        );
+    let mut body = card(p)
         .child(line(&format!("#{n}  {}", r.title), NAME, p.text))
         .child(line(
             &format!("{} · {}{draft}", r.author, r.branch),
             MONO,
             p.muted,
         ))
-        .child(line(&r.status, MONO, p.faint))
-        .child(actions)
+        .child(line(&r.status, MONO, p.faint));
+    if r.own {
+        body = body.child(line("Es tuyo: solo puedes comentar.", MONO, p.warn));
+    }
+    body = body.child(actions);
+    if let Some(merge) = merge {
+        body = body.child(merge);
+    }
+    body.child(closing)
+}
+
+/// Archivos que se enumeran antes de subir.
+const MAX_CHANGES: usize = 12;
+
+/// Rama actual y el siguiente paso posible hacia la principal.
+fn my_branch(s: &State, repo: &Repo, p: Palette) -> El {
+    let open = s.reviews.iter().any(|r| r.branch == repo.branch);
+    let mut body = card(p)
+        .child(line("MI RAMA", NAME, p.accent))
+        .child(line(
+            &format!("{} → {}", repo.branch, repo.base),
+            NAME,
+            p.text,
+        ))
+        .child(line(
+            &format!(
+                "{} archivos sin commit · {} sin subir · {} por delante · {} por detrás",
+                repo.changes.len(),
+                repo.unpushed,
+                repo.ahead,
+                repo.behind
+            ),
+            MONO,
+            p.muted,
+        ));
+    let steps = flow::steps(repo, open);
+    if steps.is_empty() {
+        body = body.child(line("Todo al día.", MONO, p.ok));
+    }
+    let mut buttons = col().gap(6.0);
+    for step in steps {
+        buttons = buttons.child(
+            row().child(
+                button(step.key().to_owned(), step.label(), p.accent, p)
+                    .on_press(move |s: &mut State| s.ask_step(step)),
+            ),
+        );
+    }
+    body.child(buttons)
 }
 
 fn confirmation(confirm: &Confirm, p: Palette) -> El {
@@ -144,6 +214,13 @@ fn confirmation(confirm: &Confirm, p: Palette) -> El {
         .border(1.0, p.warn)
         .child(line("CONFIRMAR", NAME, p.warn));
     let yes = match confirm {
+        Confirm::Step { step, message } => {
+            body = body.child(line(step.label(), NAME, p.text));
+            if *step == Step::Publish {
+                body = body.child(line(message, MONO, p.muted));
+            }
+            format!("Confirmar: {}", step.label())
+        }
         Confirm::Apply { command, reasons } => {
             body = body.child(line(command, NAME, p.text));
             for reason in reasons {
@@ -157,8 +234,26 @@ fn confirmation(confirm: &Confirm, p: Palette) -> El {
             body: comment,
         } => {
             body = body.child(line(&format!("{} #{number}", action.label()), NAME, p.text));
-            if *action != Action::Approve {
-                body = body.child(line(comment, MONO, p.muted));
+            match action {
+                Action::Approve | Action::Close => {}
+                Action::Delete => {
+                    body = body.child(line(
+                        "No se puede deshacer desde aquí: borra la rama (local y remota) o el MR.",
+                        MONO,
+                        p.danger,
+                    ));
+                }
+                Action::Merge => {
+                    let short: String = comment.chars().take(8).collect();
+                    body = body.child(line(
+                        &format!("commit {short} → se une a la rama base"),
+                        MONO,
+                        p.muted,
+                    ));
+                }
+                Action::RequestChanges | Action::Comment => {
+                    body = body.child(line(comment, MONO, p.muted));
+                }
             }
             format!("Confirmar: {}", action.label())
         }
@@ -180,44 +275,101 @@ fn confirmation(confirm: &Confirm, p: Palette) -> El {
 /// Entradas dibujadas como máximo.
 const MAX_ENTRIES: usize = 500;
 
-fn entry(key: String, name: &str, color: rune::Color) -> El {
+/// Icono dibujado: no depende de que la fuente tenga símbolos.
+fn icon(folder: bool, p: Palette) -> El {
+    if folder {
+        col()
+            .w(16.0)
+            .child(el().w(7.0).h(3.0).radius(1.0).fill(p.warn))
+            .child(el().w(16.0).h(10.0).radius(2.0).fill(p.warn))
+    } else {
+        col().w(16.0).items_center().child(
+            el().w(11.0)
+                .h(14.0)
+                .radius(2.0)
+                .border(1.0, p.faint)
+                .fill(p.surface),
+        )
+    }
+}
+
+fn entry(key: String, name: &str, folder: bool, p: Palette) -> El {
+    let label = name.trim_end_matches('/').to_owned();
     row()
         .key(key)
         .role("button")
         .label(name.to_owned())
         .focusable(true)
         .w_full()
-        .h(24.0)
+        .h(28.0)
+        .gap(10.0)
         .padding(8.0)
-        .radius(5.0)
+        .radius(6.0)
         .items_center()
-        .child(text(name).font(MONO).color(color))
+        .hover(p.surface_hi)
+        .child(icon(folder, p))
+        .child(
+            text(label)
+                .font(MONO)
+                .color(if folder { p.text } else { p.muted }),
+        )
 }
 
 fn files(s: &State, p: Palette) -> El {
-    let mut list = col()
-        .w_full()
-        .gap(1.0)
-        .child(line(&s.cwd, NAME, p.muted))
-        .child(
-            entry("dir-up".to_owned(), "↑ subir (..)", p.accent)
+    let mut path = col().w_full().gap(2.0);
+    let crumbs = flow::crumbs(&s.cwd);
+    let last = crumbs.len() - 1;
+    // Cada nivel sangrado bajo el anterior: se ve dónde estás.
+    for (i, (name, full)) in crumbs.into_iter().enumerate() {
+        let here = i == last;
+        let depth = f32::from(u8::try_from(i.min(8)).unwrap_or(8));
+        path = path.child(
+            row()
+                .key(format!("crumb-{i}"))
+                .role("button")
+                .label(full.clone())
+                .focusable(true)
+                .w_full()
+                .h(22.0)
+                .items_center()
+                .gap(8.0)
+                .radius(5.0)
+                .hover(p.surface_hi)
+                .child(el().w(depth * 12.0))
+                .child(icon(true, p))
+                .child(
+                    text(name)
+                        .font(if here { NAME } else { MONO })
+                        .color(if here { p.accent } else { p.muted }),
+                )
+                .on_press(move |s: &mut State| s.list_files(Some(&full))),
+        );
+    }
+    let folders = s.files.iter().filter(|f| f.ends_with('/')).count();
+    let summary = format!("{folders} carpetas · {} archivos", s.files.len() - folders);
+    let mut list = col().w_full().gap(1.0);
+    if last > 0 {
+        list = list.child(
+            entry("dir-up".to_owned(), ".. (subir)", true, p)
                 .on_press(|s: &mut State| s.list_files(Some(".."))),
         );
+    }
     for (i, name) in s.files.iter().take(MAX_ENTRIES).enumerate() {
-        let color = if name.ends_with('/') {
-            p.accent
-        } else {
-            p.text
-        };
         list = list.child(
-            entry(format!("entry-{i}"), name, color).on_press(move |s: &mut State| s.open_entry(i)),
+            entry(format!("entry-{i}"), name, name.ends_with('/'), p)
+                .on_press(move |s: &mut State| s.open_entry(i)),
         );
     }
     if s.files.len() > MAX_ENTRIES {
         let rest = s.files.len() - MAX_ENTRIES;
         list = list.child(line(&format!("… y {rest} más"), MONO, p.faint));
     }
-    list
+    col()
+        .w_full()
+        .gap(10.0)
+        .child(card(p).child(line("RUTA", NAME, p.faint)).child(path))
+        .child(line(&summary, MONO, p.faint))
+        .child(list)
 }
 
 pub(crate) fn side(s: &State, p: Palette) -> El {
@@ -232,18 +384,36 @@ pub(crate) fn side(s: &State, p: Palette) -> El {
         "Pull requests (GitHub)"
     };
     let mut body = col().w_full().gap(10.0);
-    if let Some(confirm) = &s.confirm {
-        body = body.child(confirmation(confirm, p));
-    }
     if !s.panel_note.is_empty() {
-        body = body.child(line(&s.panel_note, MONO, p.warn));
+        body = body.child(line(&s.panel_note, MONO, p.warn)).child(
+            row().child(
+                button("copy-note".to_owned(), "Copiar mensaje", p.muted, p)
+                    .on_press(|s: &mut State, tx: &mut rune::Tx| tx.copy(s.panel_note.clone())),
+            ),
+        );
     }
-    body = if s.panel == Panel::Files {
+    let body = if s.panel == Panel::Files {
         body.child(files(s, p))
     } else if terraform_on {
         body.child(terraform(s.plan.as_ref(), p))
     } else {
-        let mut list = col().w_full().gap(10.0).child(
+        let mut list = col().w_full().gap(10.0);
+        // Lo que se va a subir se muestra siempre antes: el repositorio puede ser público.
+        if let Some(repo) = &s.repo {
+            list = list.child(my_branch(s, repo, p));
+            if !repo.changes.is_empty() {
+                let mut files = card(p).child(line("Se incluirán:", NAME, p.warn));
+                for change in repo.changes.iter().take(MAX_CHANGES) {
+                    files = files.child(line(change, MONO, p.text));
+                }
+                if repo.changes.len() > MAX_CHANGES {
+                    let rest = repo.changes.len() - MAX_CHANGES;
+                    files = files.child(line(&format!("… y {rest} más"), MONO, p.faint));
+                }
+                list = list.child(files);
+            }
+        }
+        list = list.child(
             button("reload".to_owned(), "Actualizar", p.accent, p)
                 .on_press(|s: &mut State| s.refresh_reviews()),
         );
@@ -251,6 +421,16 @@ pub(crate) fn side(s: &State, p: Palette) -> El {
             list = list.child(review_card(r, s.provider, p));
         }
         body.child(list)
+    };
+
+    // La confirmación sustituye a la lista: así siempre está a la vista y nada la tapa.
+    // Cambiar de clave vuelve el desplazamiento arriba, donde están los avisos.
+    let (scroll, body) = if let Some(confirm) = &s.confirm {
+        ("panel-confirm", confirmation(confirm, p))
+    } else if s.panel_note.is_empty() {
+        ("panel-scroll", body)
+    } else {
+        ("panel-notice", body)
     };
 
     col()
@@ -265,7 +445,7 @@ pub(crate) fn side(s: &State, p: Palette) -> El {
         .child(line(title, type_::TITLE, p.text))
         .child(
             col()
-                .key("panel-scroll")
+                .key(scroll)
                 .w_full()
                 .flex_basis_frac(1.0)
                 .shrink()

@@ -162,7 +162,18 @@ fn block_row(s: &State, index: usize, line: usize, p: Palette) -> El {
                     .items_center()
                     .justify_between()
                     .child(command)
-                    .child(text(&b.duration).font(META).color(p.faint)),
+                    .child(
+                        row()
+                            .gap(10.0)
+                            .items_center()
+                            .child(text(&b.duration).font(META).color(p.faint))
+                            .child(
+                                panel::button(format!("copy-{index}"), "Copiar", p.muted, p)
+                                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                                        tx.copy(s.block_text(index));
+                                    }),
+                            ),
+                    ),
             )
             .child(el().w(0.0))
     } else {
@@ -217,6 +228,10 @@ fn history(s: &State, p: Palette) -> El {
 fn input_bar(s: &State, p: Palette) -> El {
     let hint = if s.full.is_some() {
         "Las teclas van al programa (en vim: Esc, :wq, Enter)"
+    } else if s.awaiting_message {
+        "Mensaje del commit y Enter…"
+    } else if s.awaiting.is_some() {
+        "Escribe el comentario y pulsa Enter…"
     } else if s.is_running() {
         "Entrada para el programa en ejecución…"
     } else {
@@ -236,6 +251,10 @@ fn input_bar(s: &State, p: Palette) -> El {
             if s.send_key(k) || s.menu_key(k) {
                 true
             } else if k.key == Key::Escape {
+                if s.awaiting.is_some() || s.awaiting_message {
+                    s.cancel();
+                    s.panel_note.clear();
+                }
                 // Sin esto, Esc quita el foco de la entrada.
                 true
             } else if k.key == Key::Tab {
