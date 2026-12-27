@@ -1,0 +1,15 @@
+[package]
+name = "terminal"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+portable-pty = "0.9"
+rune = { git = "https://github.com/anomalyco/rune", rev = "285d8f17119505255758223823419e1d17cfd238" }
+vte = "0.15"
+
+[lints.rust]
+unsafe_code = "forbid"

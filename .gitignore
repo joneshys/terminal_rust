@@ -1,0 +1,10 @@
+/target/
+.env
+*.log
+
+# Test outputs (Regla 20)
+tests/output/
+
+.codegraph/
+/terminal.exe
+/terminal-nuevo.exe
