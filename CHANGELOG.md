@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Vista de cambios por archivo (rojo lo eliminado, verde lo agregado) para los PR/MR y para lo que aún no tiene commit.
 - Botón **Copiar** en cada bloque y **Copiar mensaje** en el panel.
 - Carpetas: ruta por niveles con clic, iconos de carpeta y archivo, resaltado y recuento.
 - Tarjeta **Mi rama** en el panel de Git: subir cambios (crea `feature/…` si estás en la principal), abrir PR/MR y actualizar la principal, con confirmación y lista de archivos.

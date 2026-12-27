@@ -6,6 +6,7 @@ use rune::TextEdit;
 
 use crate::alt::{self, FullScreen};
 use crate::complete::Menu;
+use crate::diff::DiffView;
 use crate::flow::{Repo, Step};
 use crate::plan::{self, Plan};
 use crate::review::{Action, Provider, Review};
@@ -59,6 +60,8 @@ pub struct State {
     pub awaiting_message: bool,
     /// Repositorio de la carpeta actual, si la hay.
     pub repo: Option<Repo>,
+    /// Cambios abiertos en lugar del historial.
+    pub diff: Option<DiffView>,
     pub(crate) task: Option<Task>,
     pub(crate) running: Option<Instant>,
     history: Vec<String>,
@@ -105,6 +108,7 @@ impl Default for State {
             awaiting: None,
             awaiting_message: false,
             repo: None,
+            diff: None,
             task: None,
             running: None,
             history: Vec::new(),
@@ -159,6 +163,10 @@ impl State {
             self.set_input(&line);
             self.ask_step(Step::Publish);
             return;
+        }
+        // Al ejecutar algo se vuelve al historial para ver la salida.
+        if self.awaiting.is_none() {
+            self.diff = None;
         }
         if let Some((action, number)) = self.awaiting {
             // El texto vuelve al campo: cancelar la confirmación no lo pierde.

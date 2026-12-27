@@ -11,6 +11,7 @@ use rune::{Cx, El, Key, ScrollSpec, col, el, row, text, text_input};
 
 use crate::alt::FullScreen;
 use crate::complete::Menu;
+use crate::diff::{DiffView, Kind};
 use crate::panel;
 use crate::state::{Block, State};
 use crate::theme::{Palette, dark};
@@ -225,6 +226,134 @@ fn history(s: &State, p: Palette) -> El {
     )
 }
 
+/// Una fila de la vista de cambios: cabecera de archivo o línea.
+fn diff_row(d: &DiffView, starts: &[usize], i: usize, p: Palette) -> El {
+    let (index, line) = locate(starts, i);
+    let file = &d.files[index];
+    if line == 0 {
+        // La clave va en un hijo: la fila virtual usa la suya en la raíz.
+        let header = row()
+            .key(format!("file-{index}"))
+            .w_full()
+            .h(30.0)
+            .gap(14.0)
+            .padding(12.0)
+            .items_center()
+            .fill(p.surface_hi)
+            .child(text(&file.path).font(CMD).color(p.text))
+            .child(text(format!("+{}", file.added)).font(META).color(p.ok))
+            .child(
+                text(format!("−{}", file.removed))
+                    .font(META)
+                    .color(p.danger),
+            );
+        return col().w_full().child(header);
+    }
+    let (kind, content) = &file.lines[line - 1];
+    let (sign, color, fill) = match kind {
+        Kind::Added => ("+", p.ok, Some(p.ok_soft)),
+        Kind::Removed => ("−", p.danger, Some(p.danger_soft)),
+        Kind::Context => (" ", p.text, None),
+        Kind::Note => (" ", p.faint, None),
+    };
+    // Espacios duros: la sangría del código no debe colapsar.
+    let shown = format!("{sign} {content}")
+        .replace('\t', "    ")
+        .replace(' ', "\u{a0}");
+    let item = row()
+        .w_full()
+        .h(18.0)
+        .padding(12.0)
+        .items_center()
+        .child(text(shown).font(GRID).color(color));
+    match fill {
+        Some(fill) => item.fill(fill),
+        None => item,
+    }
+}
+
+/// Cambios por archivo, en el lugar del historial.
+fn changes(d: &DiffView, p: Palette) -> El {
+    let added: usize = d.files.iter().map(|f| f.added).sum();
+    let removed: usize = d.files.iter().map(|f| f.removed).sum();
+    let mut summary = format!(
+        "{} · {} archivos · +{added} −{removed}",
+        d.title,
+        d.files.len()
+    );
+    if d.omitted > 0 {
+        summary = format!("{summary} · {} líneas sin mostrar", d.omitted);
+    }
+    let bar = row()
+        .w_full()
+        .h(40.0)
+        .padding(12.0)
+        .gap(10.0)
+        .items_center()
+        .justify_between()
+        .fill(p.surface)
+        .border_sides(BOTTOM, p.border_strong)
+        .child(text(summary).font(META).color(p.muted))
+        .child(
+            row()
+                .gap(8.0)
+                .child(
+                    panel::button("copy-diff".to_owned(), "Copiar", p.muted, p).on_press(
+                        |s: &mut State, tx: &mut rune::Tx| {
+                            if let Some(d) = &s.diff {
+                                tx.copy(d.raw.clone());
+                            }
+                        },
+                    ),
+                )
+                .child(
+                    panel::button("close-diff".to_owned(), "Cerrar cambios", p.accent, p)
+                        .on_press(|s: &mut State| s.diff = None),
+                ),
+        );
+
+    let mut total = 0;
+    let starts: Rc<[usize]> = d
+        .files
+        .iter()
+        .map(|f| {
+            let start = total;
+            total += 1 + f.lines.len();
+            start
+        })
+        .collect();
+    let keys = Rc::clone(&starts);
+    let rows = col().key("diff-rows").w_full().virtual_rows(
+        total,
+        18.0,
+        move |_: &State, i| {
+            let (file, line) = locate(&keys, i);
+            Cow::Owned(format!("d{file}-{line}"))
+        },
+        move |s: &State, i| match &s.diff {
+            Some(d) => diff_row(d, &starts, i, p),
+            None => el(),
+        },
+    );
+    col()
+        .w_full()
+        .flex_basis_frac(1.0)
+        .shrink()
+        .min_h(0.0)
+        .fill(p.bg)
+        .child(bar)
+        .child(
+            col()
+                .key("diff")
+                .w_full()
+                .flex_basis_frac(1.0)
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(rows),
+        )
+}
+
 fn input_bar(s: &State, p: Palette) -> El {
     let hint = if s.full.is_some() {
         "Las teclas van al programa (en vim: Esc, :wq, Enter)"
@@ -251,6 +380,7 @@ fn input_bar(s: &State, p: Palette) -> El {
             if s.send_key(k) || s.menu_key(k) {
                 true
             } else if k.key == Key::Escape {
+                s.diff = None;
                 if s.awaiting.is_some() || s.awaiting_message {
                     s.cancel();
                     s.panel_note.clear();
@@ -420,9 +550,10 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
                 .shrink()
                 .min_w(0.0)
                 .h_full()
-                .child(match &s.full {
-                    Some(full) => full_screen(full, p),
-                    None => canvas,
+                .child(match (&s.full, &s.diff) {
+                    (Some(full), _) => full_screen(full, p),
+                    (None, Some(d)) => changes(d, p),
+                    (None, None) => canvas,
                 }),
         );
     // Un programa de pantalla completa necesita todo el ancho.

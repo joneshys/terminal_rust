@@ -4,6 +4,7 @@
 
 pub mod alt;
 pub mod complete;
+pub mod diff;
 pub mod flow;
 pub mod panel;
 pub mod plan;

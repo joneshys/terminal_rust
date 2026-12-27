@@ -204,7 +204,7 @@ pub fn command(provider: Provider, action: Action, number: u64, body: &str) -> O
 /// Orden para ver los cambios como un bloque normal.
 pub fn diff_command(provider: Provider, number: u64) -> String {
     match provider {
-        Provider::GitHub => format!("gh pr diff {number}"),
-        Provider::GitLab => format!("glab mr diff {number}"),
+        Provider::GitHub => format!("gh pr diff {number} --color never"),
+        Provider::GitLab => format!("glab mr diff {number} --color never"),
     }
 }
