@@ -1,0 +1,27 @@
+# Abre un PR firmado por github-actions para probar las aprobaciones desde el terminal.
+name: PR de prueba
+on:
+  push:
+    branches: [chore/pr-bot]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  abrir:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: docs/prueba-bot-${{ github.run_number }}
+    steps:
+      - run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          gh api "repos/$REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
+          content=$(printf '# Prueba de aprobacion\n\nArchivo creado por el bot para probar el panel de Git.\n' | base64 -w0)
+          gh api -X PUT "repos/$REPO/contents/docs/prueba-aprobacion.md" \
+            -f message="docs: archivo de prueba de aprobacion" \
+            -f content="$content" -f branch="$BRANCH" >/dev/null
+          gh pr create -R "$REPO" --base main --head "$BRANCH" \
+            --title "docs: prueba de aprobación (bot)" \
+            --body "PR abierto por github-actions para probar el botón Aprobar del terminal."
